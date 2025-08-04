@@ -1,66 +1,114 @@
 package main
 
 import (
-	"fmt"
+	"log"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
-func SingleHash(in, out chan interface{}) {
+func SingleHash(in, out chan any) {
+	var (
+		wg sync.WaitGroup
+		mu sync.Mutex
+	)
+
 	for val := range in {
-		var wg sync.WaitGroup
-		var crcH1, crcH2 string
+		wg.Add(1)
 
-		data := strconv.Itoa(val.(int))
-		md5H := DataSignerMd5(data)
-
-		wg.Add(2)
-
-		go func() {
+		go func(val any) {
 			defer wg.Done()
-			crcH1 = DataSignerCrc32(data)
-		}()
 
-		go func() {
-			defer wg.Done()
-			crcH2 = DataSignerCrc32(md5H)
-		}()
+			var (
+				innerWg      sync.WaitGroup
+				crcH1, crcH2 string
+			)
 
-		wg.Wait()
-		out <- crcH1 + "~" + crcH2
+			dataInt, ok := val.(int)
+			if !ok {
+				log.Printf("unexpected type: expected int, got %T", val)
+				return
+			}
+
+			data := strconv.Itoa(dataInt)
+
+			mu.Lock()
+			md5H := DataSignerMd5(data)
+			mu.Unlock()
+
+			innerWg.Add(2)
+
+			go func() {
+				defer innerWg.Done()
+
+				crcH1 = DataSignerCrc32(data)
+			}()
+
+			go func() {
+				defer innerWg.Done()
+
+				crcH2 = DataSignerCrc32(md5H)
+			}()
+
+			innerWg.Wait()
+			out <- crcH1 + "~" + crcH2
+		}(val)
 	}
+
+	wg.Wait()
 }
 
-func MultiHash(in, out chan interface{}) {
+func MultiHash(in, out chan any) {
 	const th = 6
 
+	var wg sync.WaitGroup
+
 	for val := range in {
-		var wg sync.WaitGroup
+		wg.Add(1)
 
-		data := val.(string)
-		result := make([]string, th)
+		go func(val any) {
+			defer wg.Done()
 
-		for i := range th {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				result[i] = DataSignerCrc32(strconv.Itoa(i) + data)
-			}(i)
-		}
+			var innerWg sync.WaitGroup
 
-		wg.Wait()
-		out <- strings.Join(result, "")
+			data, ok := val.(string)
+			if !ok {
+				log.Printf("unexpected type: expected string, got %T", val)
+				return
+			}
+
+			result := make([]string, th)
+
+			for i := range th {
+				innerWg.Add(1)
+
+				go func(i int) {
+					defer innerWg.Done()
+
+					result[i] = DataSignerCrc32(strconv.Itoa(i) + data)
+				}(i)
+			}
+
+			innerWg.Wait()
+			out <- strings.Join(result, "")
+		}(val)
 	}
+
+	wg.Wait()
 }
 
-func CombineResults(in, out chan interface{}) {
+func CombineResults(in, out chan any) {
 	var result []string
 
 	for val := range in {
-		result = append(result, val.(string))
+		data, ok := val.(string)
+		if !ok {
+			log.Printf("unexpected type: expected string, got %T", val)
+			return
+		}
+
+		result = append(result, data)
 	}
 
 	sort.Strings(result)
@@ -69,13 +117,15 @@ func CombineResults(in, out chan interface{}) {
 
 func ExecutePipeline(jobs ...job) {
 	var wg sync.WaitGroup
-	in := make(chan interface{})
+
+	in := make(chan any)
 
 	for _, jobFunc := range jobs {
-		out := make(chan interface{})
+		out := make(chan any)
+
 		wg.Add(1)
 
-		go func(j job, in, out chan interface{}) {
+		go func(j job, in, out chan any) {
 			defer wg.Done()
 			j(in, out)
 			close(out)
@@ -85,34 +135,4 @@ func ExecutePipeline(jobs ...job) {
 	}
 
 	wg.Wait()
-}
-
-func main() {
-	inputData := []int{0, 1, 1, 2, 3, 5, 8}
-	// inputData := []int{0,1}
-	result := ""
-
-	hashSignJobs := []job{
-		job(func(in, out chan interface{}) {
-			for _, fibNum := range inputData {
-				out <- fibNum
-			}
-		}),
-		job(SingleHash),
-		job(MultiHash),
-		job(CombineResults),
-		job(func(in, out chan interface{}) {
-			dataRaw := <-in
-			data, ok := dataRaw.(string)
-			if !ok {
-				fmt.Println("cant convert result data to string")
-			}
-			result = data
-		}),
-	}
-
-	start := time.Now()
-	ExecutePipeline(hashSignJobs...)
-	end := time.Since(start)
-	fmt.Println(result, end)
 }

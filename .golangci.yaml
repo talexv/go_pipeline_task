@@ -12,7 +12,7 @@ linters:
     - canonicalheader
     - copyloopvar
     - cyclop
-    - depguard
+    # - depguard
     - dupl
     - durationcheck
     - errcheck
@@ -43,7 +43,7 @@ linters:
     - loggercheck
     - makezero
     - mirror
-    - mnd
+    # - mnd
     - musttag
     - nakedret
     - nestif
@@ -213,9 +213,24 @@ linters:
           - funlen
           - goconst
           - gosec
+          - gocritic
+          - gochecknoglobals
+          - godot
+          - govet
+          - lll
+          - mnd
+          - revive
+          - staticcheck
           - noctx
           - wrapcheck
+          - wsl
         path: _test\.go
+      - linters:
+          - gochecknoglobals
+          - staticcheck
+          - gosec
+          - revive
+        path: ^signer/common\.go$
     paths:
       - third_party$
       - builtin$
